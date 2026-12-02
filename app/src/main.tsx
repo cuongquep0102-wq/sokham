@@ -8,8 +8,17 @@ if (!container) {
   throw new Error("Root element #root not found");
 }
 
-createRoot(container).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
-);
+async function start() {
+  if (import.meta.env.VITE_PUBLIC_DEMO === '1') {
+    const { default: keyring } = await import('../../demo/keyring.json');
+    for (const [name, seed] of Object.entries(keyring)) {
+      if (localStorage.getItem(name) === null) localStorage.setItem(name, seed);
+    }
+  }
+  createRoot(container!).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>,
+  );
+}
+void start();

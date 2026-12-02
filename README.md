@@ -66,6 +66,12 @@ PATH=/opt/homebrew/opt/node@22/bin:$PATH npm run dev
 
 From another terminal, run the browser flow with `PATH=/opt/homebrew/opt/node@22/bin:$PATH node tests/ui.e2e.mjs`. The UI test uses Chrome through Playwright, writes screenshots to [tests/shots](tests/shots), and keeps a local browser profile and resume state in ignored test files. Run the CLI e2e before `npm run dev` because it starts its own server on port 8787. `fund`, `e2e`, and a fresh UI run send real testnet transactions and consume test QOR; `status` does not. See [the UI test](tests/ui.e2e.mjs) for its exact assertions.
 
+## Public read-only Vercel demo
+
+The [Vercel configuration](vercel.json) builds `app/dist` with `VITE_PUBLIC_DEMO=1`. Its Node function serves ciphertext envelopes, recipient cards, and the timeline from [demo/snapshot](demo/snapshot), and proxies public KEM, ML-DSA, and transaction queries to the Diana REST API. The snapshot omits `blood_4298d24a` because its envelopes use earlier seal keys. It also omits one earlier grant event whose envelope was overwritten by a later grant; all nine displayed events retain a matching ciphertext and verifiable testnet anchor. The four demo seal seeds in [demo/keyring.json](demo/keyring.json) are intentionally public and preloaded into browser localStorage only for this demo; never use these seeds for private records. The serverless function has no mnemonic, signing code, or write endpoints. No Vercel environment secrets are needed.
+
+The supervisor can deploy from the repository root with `PATH=/opt/homebrew/opt/node@22/bin:$PATH vercel`. That CLI command may first require Vercel login and project setup. To send real testnet transactions, clone the repository and use the local signer flow above.
+
 ## Verified Diana testnet transactions
 
 The [recorded CLI run](E2E_RESULT.md) passed for `blood_4298d24a` on 2026-12-02. These are its confirmed hashes; select **Testnet** in the explorer if needed. The Playwright browser UI test also passed on testnet using separate transactions; its [assertions](tests/ui.e2e.mjs) and [screenshots](tests/shots) cover the hybrid card flow.

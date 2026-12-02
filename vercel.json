@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "npm ci && npm ci --prefix app",
+  "buildCommand": "VITE_PUBLIC_DEMO=1 npm --prefix app run build",
+  "outputDirectory": "app/dist",
+  "functions": {
+    "api/[...path].ts": { "includeFiles": "demo/snapshot/**" }
+  },
+  "rewrites": [
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
+  ]
+}

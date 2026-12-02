@@ -1,5 +1,12 @@
 # Phase 1 — QoreChain API recon (2026-12-02)
 
+## Public demo read-only proxy (2026-12-03)
+
+- Rechecked installed `@qorechain/sdk` README and `dist/index.d.ts`: `fetchKemKey` reads `GET /qorechain/pqc/v1/kem/{address}` and returns `found` with `key.publicKey` bytes and `key.algorithmId`. Live REST JSON uses `found`, `key.public_key` (base64), and `key.algorithm_id`; the demo function maps these to the local API shape.
+- Rechecked installed `@qorechain/qoresign/dist/network.js`: `fetchPqKeyStatus` reads `GET /qorechain/pqc/v1/account/{address}` and maps `found` plus `account.public_key` to `registered` and public key bytes. The demo function maps that base64 key to the local API shape. Transactions use the existing local server's documented `GET /cosmos/tx/v1beta1/txs/{hash}` route without changing the response.
+- Vercel's project configuration docs confirm root `api/` functions, `functions.includeFiles`, build/output settings, and SPA rewrites. The public function imports Node builtins only and reads the explicitly included ciphertext snapshot.
+- Snapshot audit: the first grant for `rec_d8c1cb64f4714d51` had been overwritten by a second grant at the same blob ID. Its original envelope is no longer in `server/data`, so the public snapshot omits that stale event. The nine retained events passed live chain code/memo/hybrid-extension checks and envelope SHA-256 checks on 2026-12-03.
+
 ## Phase 5 documentation check (2026-12-02)
 
 - Re-read the installed `app/node_modules/@qorechain/qoreseal/README.md`, `server/node_modules/@qorechain/sdk/README.md`, and `server/node_modules/@qorechain/qoresign/README.md` while writing judge docs. QoreSeal's README distinguishes default ML-KEM-1024 + X25519 hybrid envelopes from ML-KEM-only envelopes. The implemented browser uses `mode: 'hybrid'` with `verifyRecipientCard`; the standalone CLI e2e uses `mode: 'mlkem'` and checks the registry key directly. This distinction is explicit in the README and threat model.

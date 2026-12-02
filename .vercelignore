@@ -1,0 +1,7 @@
+.env
+.env.*
+server/
+scripts/
+tests/
+.codex-logs/
+cover/

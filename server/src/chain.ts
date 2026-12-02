@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { EthNativeSigner, clearPqcStatusCache, fetchKemKey, fetchPqcStatus, isRegisteredPqcKey, msg, validateKemPublicKey, type UnifiedAccount } from '@qorechain/sdk';
-import { buildRegisterPqKeyMessage } from '@qorechain/qoresign';
+import { signProofOfPossession } from '@qorechain/qoresign';
 import { chainId, explorerTx, personaAccount, rest, type Persona } from './config.js';
 
 export type TxReceipt = { txHash: string; explorerUrl: string };
@@ -90,7 +90,14 @@ async function ensurePqc(persona: Persona, account: UnifiedAccount): Promise<voi
     return;
   }
   const classicalPublicKey = Uint8Array.from(Buffer.from(account.publicKey.slice(2), 'hex'));
-  const registration = buildRegisterPqKeyMessage({ chainId, account: account.cosmos, pqKey: account.pqc, classicalPublicKey });
+  const registration = msg.pqc.registerPqcKeyV2({
+    sender: account.cosmos,
+    publicKey: account.pqc.publicKey,
+    algorithmId: 1,
+    ecdsaPubkey: classicalPublicKey,
+    keyType: 'hybrid',
+    proofOfPossession: signProofOfPossession({ chainId, account: account.cosmos, pqKey: account.pqc }),
+  });
   await broadcast(persona, account, [registration], 'sokham:pqc-bootstrap', true);
   clearPqcStatusCache();
 }

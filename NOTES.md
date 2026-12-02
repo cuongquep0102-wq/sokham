@@ -1,5 +1,10 @@
 # Phase 1 — QoreChain API recon (2026-12-02)
 
+## Phase 3 live API correction (2026-12-02)
+
+- `EthNativeSigner.signAndBroadcast` in installed `@qorechain/sdk@0.14.0` calls its registry's `encodeAsAny` on each message. Passing the pre-encoded `{ typeUrl, value: Uint8Array }` from `@qorechain/qoresign@0.2.0` `buildRegisterPqKeyMessage` to this method resulted in a live rejected bootstrap transaction (`sdk` code 1, `empty address string is not allowed`): the registry expects an SDK `EncodeObject` with a structured value and re-encodes the bytes as empty fields. Use `msg.pqc.registerPqcKeyV2({ sender, publicKey, algorithmId: 1, ecdsaPubkey, keyType: 'hybrid', proofOfPossession })` for this SDK signer; generate `proofOfPossession` with QoreSign's `signProofOfPossession`. Source: installed SDK `dist/index.js` `EthNativeSigner.encode`/`encodeMessages`, `MsgRegisterPQCKeyV2` codec and composer, plus QoreSign `dist/index.js` registration builder. Live bootstrap and subsequent hybrid transactions then succeeded.
+- The first rejected bootstrap was not committed and did not change balances or registration state. The successful fund and e2e run confirmed all three recipient KEM registrations and add/grant/revoke anchors; see `E2E_RESULT.md` for hashes. `fund.ts` now skips accounts with any balance, preventing a repeat 6-QOR distribution on rerun.
+
 Read the installed npm artifacts under `app/node_modules/@qorechain/*`: package READMEs, exported `.d.ts` declarations, and `@qorechain/wallet-adapter/src/qorex.js`. Versions: `sdk@0.14.0`, `qoreseal@0.1.0`, `qoresign@0.2.0`, `pqc@0.2.3`, `wallet-adapter@0.6.0`. I also read the SDK's installed `@qorechain/evm@0.14.0` README and declarations for deployment and precompiles. These are package APIs, not invented wrappers. Network actions below remain to be tested with funded accounts.
 
 ## Demo accounts to fund

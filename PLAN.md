@@ -25,7 +25,23 @@ re-shares to one specific doctor; every grant/revoke is a hybrid-signed (secp256
 5. Lan revokes → revoke tx on chain; future reads denied in UI (threat model is honest: revoke can't un-see).
 6. Audit timeline: every event with explorer link.
 
-## Architecture (keep it small)
+## Architecture v2 (DECIDED after Phase 1 recon — supersedes v1 below)
+QoreX rejects MsgRegisterKEMKey from dApps and opening EVM windows, so:
+- **4 personas = demo chain accounts** from `DEMO_MNEMONIC` via `deriveUnifiedAccount`: Lab=0, Doctor A=1, Doctor B=2, **Patient=3**.
+- **Seal keys (ML-KEM-1024 + X25519) are generated in the browser** per persona (`generateSealKeys`, kept in localStorage). Secrets never leave the browser.
+- **Local signer service** `server/` (Node 22, Express, port 8787) plays the role of each persona's wallet: holds chain signing keys from `.env`, and submits **native hybrid-signed (secp256k1 + ML-DSA-87)** txs via `EthNativeSigner`:
+  - `POST /api/register-kem {persona, mlkemPublicKey}` → `MsgRegisterKEMKey` (QoreSeal registry). Ensure ML-DSA key registered first (bootstrap).
+  - `POST /api/anchor {persona, op, recordId, to?, hash}` → tiny `MsgSend` (1 base unit) with memo `sokham:<op>:<recordId>:<to?>:<hash16>`; ops: `add`, `grant`, `revoke`. Returns txHash.
+  - `POST/GET /api/blobs/:id` → stores/serves serialized envelopes (ciphertext only) in `data/`.
+  - `GET /api/kem/:address` → proxy to REST `/qorechain/pqc/v1/kem/{address}` (avoid CORS).
+  - `GET /api/timeline` → list of anchored events with tx hashes.
+- If time allows: recipient cards (`signRecipientCard`, server signs with persona ML-DSA key) → hybrid mode. Default: `mode: 'mlkem'`.
+- Recipient keys are always **fetched from the on-chain registry** before sealing (proves the registry is used).
+- No EVM contract (stretch only).
+- `scripts/fund.ts` distributes QOR from Lab (faucet-funded) to the other 3 personas. `scripts/e2e.ts` runs the full flow headless.
+- Honest note in README: production would let QoreX sign these; today QoreX blocks KEM registration from dApps.
+
+## Architecture v1 (superseded)
 - `app/` — web app from `create-qorechain-dapp` (full-stack web template). QoreX connect for the Patient.
 - `contracts/` — `SoKhamRegistry.sol` on EVM lane (chain id 9800): `addRecord(recordId, dataHash, envelopeHash, patient)`,
   `grant(recordId, doctor, envelopeHash)`, `revoke(recordId, doctor)`, events for everything. Foundry or Hardhat tests.

@@ -1,58 +1,32 @@
-# QoreChain full-stack web starter
+# SoKham web app
 
-A minimal [Vite](https://vitejs.dev) + React + TypeScript dApp that uses
-[`@qorechain/sdk`](https://github.com/qorechain/qorechain-sdk) to:
+Single-page React demo of post-quantum medical record sharing on QoreChain Diana testnet.
 
-- connect to QoreChain testnet (`createClient`),
-- read a native balance for an address you enter, and
-- read the tokenomics overview (`qor_getTokenomicsOverview`).
+## Run
 
-## Prerequisites
-
-- **Node.js >= 20**.
-- A reachable QoreChain **REST** endpoint (`VITE_QORE_REST_URL`) for balances and
-  an **EVM JSON-RPC** endpoint (`VITE_QORE_EVM_RPC_URL`) for the `qor_*`
-  namespace. Both default to localhost. Point them at a testnet
-  (`qorechain-diana`) or mainnet (`qorechain-vladi`) node, or a local node.
-
-## Setup & run
+Use Node 22 and npm. From the repository root:
 
 ```sh
-npm install
-cp .env.example .env   # the scaffolder already does this for you
-npm run dev            # http://localhost:5173
+PATH=/opt/homebrew/opt/node@22/bin:$PATH npm install
+PATH=/opt/homebrew/opt/node@22/bin:$PATH npm run dev
 ```
 
-Configure endpoints in `.env` (only `VITE_`-prefixed vars are exposed to the
-browser):
+The root `dev` script runs the signer service on `127.0.0.1:8787` and Vite on `localhost:5173` together. Vite proxies `/api` to `http://localhost:8787`. If the app and server dependencies are not already installed, run `npm install` in each directory first. Set `DEMO_MNEMONIC` in the root gitignored `.env`; the server derives the four demo signing accounts from it. Never put that mnemonic or a private key in a `VITE_` variable.
 
-| Variable               | Purpose                | Default                 |
-| ---------------------- | ---------------------- | ----------------------- |
-| `VITE_QORE_REST_URL`     | Native REST (balances) | `/lcd` (the dev server proxy) |
-| `QORE_REST_PROXY_TARGET` | Where `/lcd` goes      | the chosen network's REST     |
-| `VITE_QORE_EVM_RPC_URL`  | EVM JSON-RPC (`qor_*`) | the chosen network's EVM RPC  |
-
-The public REST API sends no CORS headers, so the browser reaches it through the
-Vite dev and preview servers (`/lcd`, see `vite.config.ts`). For production,
-serve the app behind a proxy that forwards `/lcd` the same way.
-
-## Build / type-check
+To build just the web app:
 
 ```sh
-npm run typecheck   # tsc --noEmit
-npm run build       # type-check + vite build
+cd app
+PATH=/opt/homebrew/opt/node@22/bin:$PATH npm run build
 ```
 
-## Using `@qorechain/sdk` before it is published
+## Demo flow
 
-`@qorechain/sdk` is published to npm - once published, `npm install` just
-works. Until then, scaffold with the CLI's `--local` flag to rewrite the
-dependency to a `file:` link into the SDK monorepo, after building the workspace
-packages:
+1. Select each persona and register its browser-generated ML-KEM public key with **Register my encryption key**. Registration is a native hybrid-signed transaction submitted by the local signer service. It requires funded demo accounts.
+2. As **Diag Lab**, seal the preset blood test or upload a JSON/text file. The browser fetches Lan's key from the on-chain KEM registry via `/api/kem/:address`, encrypts with QoreSeal `mode: 'mlkem'`, stores the ciphertext envelope, then anchors its hash.
+3. As **Lan**, open the record locally. Choose a doctor and share it. The browser decrypts Lan's envelope and re-seals a separate one to the doctor's registered key before anchoring a grant. Revoke from the record card.
+4. As **Dr. Minh**, open a granted record. As **Dr. Khoa**, open a record with **NO ACCESS** to see the ciphertext preview and decryption failure. Revoked records show **Access denied**.
 
-```sh
-# at the qorechain-sdk monorepo root
-npm run build
-# then scaffold with --local
-npx create-qorechain-dapp my-dapp --template fullstack-web --local
-```
+Every add, grant, and revoke appears in the audit timeline with its testnet explorer transaction link. The explorer may need Testnet selected for Diana transactions.
+
+Browser seal seeds are stored in `localStorage` per persona. Clearing that storage loses access to existing records unless the seed was backed up elsewhere. This is a local demo key store, not production key management. Revocation prevents future reads through this UI; it cannot erase plaintext someone already saw or copied. The local server sees ciphertext and hashes, while encryption and decryption occur in the browser. In production, each participant would use their own wallet rather than the local demo signer.

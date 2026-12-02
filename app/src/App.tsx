@@ -1,134 +1,130 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { getSealKeys, openFor, sealFor, toBase64, type Persona } from './crypto';
+import './style.css';
 
-import { createClient, type QoreChainClient } from "@qorechain/sdk";
-
-// Endpoints come from Vite env vars (VITE_-prefixed), with localhost defaults so
-// the app runs out of the box against a local node. Override in `.env`.
-const REST_URL = import.meta.env.VITE_QORE_REST_URL ?? "/lcd";
-const EVM_RPC_URL =
-  import.meta.env.VITE_QORE_EVM_RPC_URL ?? "http://localhost:8545";
-
-interface Balance {
-  denom: string;
-  amount: string;
+type Account = { persona: Persona; address: string };
+type Kem = { registered: boolean; publicKey?: string };
+type Event = { persona: Persona; op: 'add' | 'grant' | 'revoke'; recordId: string; to?: string; hash: string; txHash: string; explorerUrl?: string; at: string };
+type Receipt = { txHash?: string; explorerUrl?: string; alreadyRegistered?: boolean };
+const PEOPLE: { id: Persona; name: string; role: string; avatar: string; color: string; address: string }[] = [
+  { id: 'Lab', name: 'Diag Lab', role: 'Laboratory', avatar: 'DL', color: 'mint', address: 'qor1uekhgvh5v6xypcmglm5pyzdcp30gz8erwscmd5' },
+  { id: 'Patient', name: 'Lan', role: 'Patient', avatar: 'LN', color: 'rose', address: 'qor1kmke0507336crd2rle49v2zu07daxtl8tnplnv' },
+  { id: 'DoctorA', name: 'Dr. Minh', role: 'Physician', avatar: 'M', color: 'blue', address: 'qor10reupcclglrjkmj73gn7gzdtqutfle8nypw6c0' },
+  { id: 'DoctorB', name: 'Dr. Khoa', role: 'Physician · access test', avatar: 'K', color: 'amber', address: 'qor10eapu9e8ax4ptf065mewdyq252yw3yyrte5e4r' },
+];
+const SAMPLE = { kind: 'blood-test', patient: 'Lan Nguyen', collectedAt: '2026-12-02', panel: [
+  { test: 'Hemoglobin', result: '13.4 g/dL', reference: '12.0–15.5 g/dL' },
+  { test: 'White blood cells', result: '6.8 × 10⁹/L', reference: '4.0–11.0 × 10⁹/L' },
+  { test: 'Platelets', result: '248 × 10⁹/L', reference: '150–450 × 10⁹/L' },
+  { test: 'LDL cholesterol', result: '142 mg/dL', reference: '< 100 mg/dL', flag: 'High' },
+], notes: 'Routine health screening. Discuss elevated LDL at next visit.' };
+async function api<T>(path: string, body?: object): Promise<T> {
+  const response = await fetch(`/api${path}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined);
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.error ?? `Request failed (${response.status})`);
+  return data as T;
 }
-
+const nameOf = (id: Persona) => PEOPLE.find(p => p.id === id)?.name ?? id;
+const short = (s: string, n = 12) => s.length > n + 8 ? `${s.slice(0, n)}…${s.slice(-8)}` : s;
+const date = (s: string) => new Date(s).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const shareId = (id: string, doctor: Persona) => `${id}_${doctor}`;
+function access(events: Event[], id: string, address: string): 'granted' | 'revoked' | 'none' {
+  const changes = events.filter(e => e.recordId === id && e.to === address && e.op !== 'add');
+  return changes.at(-1)?.op === 'grant' ? 'granted' : changes.length ? 'revoked' : 'none';
+}
+function Content({ raw }: { raw: string }) {
+  let parsed: unknown; try { parsed = JSON.parse(raw); } catch { return <pre className="document-pre">{raw}</pre>; }
+  if (typeof parsed === 'object' && parsed !== null && 'kind' in parsed && parsed.kind === 'blood-test' && 'panel' in parsed && Array.isArray(parsed.panel)) {
+    const data = parsed as typeof SAMPLE;
+    return <div className="result-sheet"><div className="sheet-head"><span>DIAG LAB · LABORATORY REPORT</span><span>{data.collectedAt}</span></div><h3>{data.patient}</h3><p>Complete blood count & lipid screening</p><div className="table-wrap"><table><thead><tr><th>Test</th><th>Result</th><th>Reference</th></tr></thead><tbody>{data.panel.map((row, i) => <tr key={i}><td>{row.test}</td><td><strong>{row.result}</strong>{'flag' in row && row.flag && <span className="flag">{row.flag}</span>}</td><td>{row.reference}</td></tr>)}</tbody></table></div><p className="sheet-note">{data.notes}</p></div>;
+  }
+  return <pre className="document-pre">{JSON.stringify(parsed, null, 2)}</pre>;
+}
 export function App(): JSX.Element {
-  // One client for the app's lifetime.
-  const client: QoreChainClient = useMemo(
-    () =>
-      createClient({
-        network: "testnet",
-        endpoints: { rest: REST_URL, evmRpc: EVM_RPC_URL },
-      }),
-    [],
-  );
-
-  const [address, setAddress] = useState("");
-  const [balances, setBalances] = useState<Balance[] | null>(null);
-  const [tokenomics, setTokenomics] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  async function loadBalance(): Promise<void> {
-    setError(null);
-    setBalances(null);
-    if (!address.trim()) {
-      setError("Enter an address first.");
-      return;
-    }
-    setLoading(true);
-    try {
-      const res = await client.rest.getAllBalances(address.trim());
-      setBalances(res.balances as Balance[]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
-    }
+  const [persona, setPersona] = useState<Persona>('Lab');
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [events, setEvents] = useState<Event[]>([]);
+  const [kem, setKem] = useState<Kem | null>(null);
+  const [keyMatches, setKeyMatches] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState('');
+  const [message, setMessage] = useState<{ text: string; error?: boolean; receipt?: Receipt } | null>(null);
+  const [opened, setOpened] = useState<{ id: string; raw?: string; denied?: string; preview?: string } | null>(null);
+  const [upload, setUpload] = useState<{ name: string; text: string } | null>(null);
+  const [doctor, setDoctor] = useState<'DoctorA' | 'DoctorB'>('DoctorA');
+  const [shareRecordId, setShareRecordId] = useState('');
+  const current = PEOPLE.find(p => p.id === persona)!;
+  const addressOf = useCallback((id: Persona) => accounts.find(a => a.persona === id)?.address ?? PEOPLE.find(p => p.id === id)!.address, [accounts]);
+  const records = useMemo(() => events.filter(e => e.op === 'add').slice().reverse(), [events]);
+  const refresh = useCallback(async () => { const [a, e] = await Promise.all([api<Account[]>('/personas'), api<Event[]>('/timeline')]); setAccounts(a); setEvents(e); }, []);
+  useEffect(() => { void refresh().catch(e => setMessage({ text: `Local server unavailable: ${e.message}`, error: true })); }, [refresh]);
+  useEffect(() => {
+    let live = true; setKem(null); setKeyMatches(null);
+    Promise.all([getSealKeys(persona), api<Kem>(`/kem/${addressOf(persona)}`)]).then(([keys, status]) => {
+      if (live) { setKem(status); setKeyMatches(!status.registered || status.publicKey === toBase64(keys.mlkemPublicKey)); }
+    }).catch(e => { if (live) setMessage({ text: `Key status: ${e.message}`, error: true }); });
+    return () => { live = false; };
+  }, [persona, addressOf]);
+  async function run(label: string, action: () => Promise<void>) {
+    setBusy(label); setMessage(null);
+    try { await action(); } catch (e) { setMessage({ text: e instanceof Error ? e.message : String(e), error: true }); }
+    finally { setBusy(''); }
   }
-
-  async function loadTokenomics(): Promise<void> {
-    setError(null);
-    setTokenomics(null);
-    setLoading(true);
-    try {
-      const overview = await client.qor.getTokenomicsOverview();
-      setTokenomics(JSON.stringify(overview, null, 2));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
-    }
+  async function publicKey(id: Persona) {
+    const result = await api<Kem>(`/kem/${addressOf(id)}`);
+    if (!result.registered || !result.publicKey) throw new Error(`${nameOf(id)} must register an encryption key first.`);
+    return result.publicKey;
   }
-
-  return (
-    <main
-      style={{
-        fontFamily: "system-ui, sans-serif",
-        maxWidth: 720,
-        margin: "2rem auto",
-        padding: "0 1rem",
-        lineHeight: 1.5,
-      }}
-    >
-      <h1>QoreChain dApp</h1>
-      <p style={{ color: "#555" }}>
-        Network: <code>{client.network.name}</code> (
-        <code>{client.network.chainId ?? "n/a"}</code>) &middot; REST:{" "}
-        <code>{REST_URL}</code>
-      </p>
-
-      <section style={{ marginTop: "1.5rem" }}>
-        <h2>Native balance</h2>
-        <div style={{ display: "flex", gap: "0.5rem" }}>
-          <input
-            value={address}
-            onChange={(e) => setAddress(e.target.value)}
-            placeholder="qor1…"
-            style={{ flex: 1, padding: "0.5rem" }}
-            aria-label="QoreChain address"
-          />
-          <button onClick={loadBalance} disabled={loading}>
-            Get balance
-          </button>
-        </div>
-        {balances && (
-          <ul>
-            {balances.length === 0 && <li>(no balances)</li>}
-            {balances.map((b) => (
-              <li key={b.denom}>
-                {b.amount} {b.denom}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section style={{ marginTop: "1.5rem" }}>
-        <h2>Tokenomics overview</h2>
-        <button onClick={loadTokenomics} disabled={loading}>
-          Read qor_getTokenomicsOverview
-        </button>
-        {tokenomics && (
-          <pre
-            style={{
-              background: "#f5f5f5",
-              padding: "1rem",
-              overflowX: "auto",
-              borderRadius: 6,
-            }}
-          >
-            {tokenomics}
-          </pre>
-        )}
-      </section>
-
-      {error && (
-        <p style={{ color: "#b00020", marginTop: "1rem" }} role="alert">
-          {error}
-        </p>
-      )}
-    </main>
-  );
+  async function register() { await run('register', async () => {
+    const keys = await getSealKeys(persona);
+    const receipt = await api<Receipt>('/register-kem', { persona, mlkemPublicKey: toBase64(keys.mlkemPublicKey) });
+    setKem(await api<Kem>(`/kem/${addressOf(persona)}`)); setKeyMatches(true);
+    setMessage({ text: receipt.alreadyRegistered ? 'Key already registered.' : 'Encryption key registered on QoreChain.', receipt });
+  }); }
+  async function add() { await run('add', async () => {
+    const id = `rec_${crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`;
+    const envelope = await sealFor(upload?.text ?? JSON.stringify(SAMPLE), await publicKey('Patient'));
+    const blob = await api<{ hash: string }>(`/blobs/${id}`, { envelope });
+    const receipt = await api<Receipt>('/anchor', { persona: 'Lab', op: 'add', recordId: id, hash: blob.hash });
+    setMessage({ text: 'Result sealed to Lan and anchored.', receipt }); setUpload(null); await refresh();
+  }); }
+  async function openRecord(event: Event) { await run('open', async () => {
+    const status = persona === 'Patient' ? 'granted' : access(events, event.recordId, addressOf(persona));
+    const id = persona === 'Patient' || status !== 'granted' ? event.recordId : shareId(event.recordId, persona);
+    const { envelope } = await api<{ envelope: string }>(`/blobs/${id}`);
+    if (status === 'revoked') { setOpened({ id, denied: 'Access revoked — this record is no longer shared with you.', preview: short(envelope, 60) }); return; }
+    try { setOpened({ id, raw: await openFor(envelope, persona) }); }
+    catch { setOpened({ id, denied: 'Cannot decrypt — not a recipient.', preview: short(envelope, 60) }); }
+  }); }
+  async function share() { await run('share', async () => {
+    const id = shareRecordId || records[0]?.recordId;
+    if (!id) throw new Error('Choose a record to share.');
+    const { envelope } = await api<{ envelope: string }>(`/blobs/${id}`);
+    const plaintext = await openFor(envelope, 'Patient');
+    const rewrapped = await sealFor(plaintext, await publicKey(doctor));
+    const blob = await api<{ hash: string }>(`/blobs/${shareId(id, doctor)}`, { envelope: rewrapped });
+    const receipt = await api<Receipt>('/anchor', { persona: 'Patient', op: 'grant', recordId: id, to: addressOf(doctor), hash: blob.hash });
+    setMessage({ text: `Shared with ${nameOf(doctor)} using a new browser-sealed envelope.`, receipt }); await refresh();
+  }); }
+  async function revoke(event: Event, doctorId: Persona) { await run('revoke', async () => {
+    const grant = events.filter(e => e.recordId === event.recordId && e.op === 'grant' && e.to === addressOf(doctorId)).at(-1);
+    if (!grant) throw new Error('No grant found.');
+    const receipt = await api<Receipt>('/anchor', { persona: 'Patient', op: 'revoke', recordId: event.recordId, to: addressOf(doctorId), hash: grant.hash });
+    setMessage({ text: `${nameOf(doctorId)}'s future access revoked in the app.`, receipt }); await refresh();
+  }); }
+  async function fileChange(file?: File) {
+    if (!file) return;
+    if (file.size > 500_000) { setMessage({ text: 'File must be smaller than 500 KB.', error: true }); return; }
+    setUpload({ name: file.name, text: await file.text() });
+  }
+  return <div className="shell"><header className="topbar"><div className="brand"><div className="brand-mark">✳</div><div><strong>SoKham</strong><span>PRIVATE HEALTH, PROVEN ON-CHAIN</span></div></div><div className="topbar-right"><i /> QoreChain Diana testnet <b>ML-KEM-1024</b><b>ML-DSA-87</b></div></header><main className="layout">
+    <section className="intro"><div className="eyebrow">● &nbsp; POST-QUANTUM MEDICAL RECORDS</div><h1>Care worth protecting<br /><em>for decades.</em></h1><p>Lab results are encrypted in your browser. Lan decides who can read them. Every change leaves a verifiable trail on QoreChain.</p></section>
+    <section className="persona-section"><div className="section-top"><div><div className="section-kicker">DEMO WORKSPACE</div><h2>Choose your perspective</h2></div><span>01 / 04 PERSONAS</span></div><div className="persona-grid">{PEOPLE.map(p => <button className={`persona-card ${persona === p.id ? 'selected' : ''}`} key={p.id} onClick={() => { setPersona(p.id); setOpened(null); setMessage(null); }}><span className={`avatar ${p.color}`}>{p.avatar}</span><span><strong>{p.name}</strong><small>{p.role}</small></span><span className="persona-check">{persona === p.id ? '✓' : '↗'}</span></button>)}</div></section>
+    <div className="workspace-grid"><div className="workspace-main"><section className="panel identity-panel"><div className="panel-heading"><div><div className="section-kicker">CURRENT IDENTITY</div><h2>{current.name}'s workspace</h2></div><span className="identity-pill">{current.role}</span></div><div className="address-row"><span className={`avatar ${current.color}`}>{current.avatar}</span><div><small>QORECHAIN ADDRESS</small><code>{addressOf(persona)}</code></div><button className="icon-button" title="Copy address" onClick={() => void navigator.clipboard.writeText(addressOf(persona)).then(() => setMessage({ text: 'Address copied.' }))}>⧉</button></div><div className="key-row"><div><strong><i className={`status-dot ${kem?.registered && keyMatches ? 'green' : ''}`} />{kem === null ? 'Checking registry…' : kem.registered ? keyMatches ? 'Encryption key registered' : 'Registered key differs from this browser' : 'Encryption key not registered'}</strong><p>{kem?.registered && keyMatches ? 'Public key is on-chain. Your secret seed stays in this browser.' : kem?.registered && !keyMatches ? 'Restore the original browser storage before opening records.' : 'Publish only the public half of your browser key.'}</p></div><button className="button secondary" disabled={!!busy || kem === null || !!kem.registered && !!keyMatches} onClick={() => void register()}>{busy === 'register' ? 'Registering…' : 'Register my encryption key'}</button></div></section>
+    {persona === 'Lab' && <section className="panel action-panel"><div className="section-kicker">01 · CREATE A RECORD</div><h2>Seal a lab result for Lan</h2><p className="muted">Only Lan's registered ML-KEM key can unlock this result. The local server stores ciphertext; the chain records its hash.</p><div className="sample-card"><span className="sample-icon">▤</span><div><strong>{upload?.name ?? 'Complete blood count + lipid panel'}</strong><small>{upload ? 'Local file · read only in this browser' : 'Sample result · 4 measurements · JSON'}</small></div><span>{upload ? 'UPLOADED' : 'PRESET'}</span></div><div className="action-footer"><label className="upload-link">↑ Upload JSON or text<input type="file" accept=".json,.txt,application/json,text/plain" onChange={e => void fileChange(e.target.files?.[0])} /></label><button className="button primary" disabled={!!busy} onClick={() => void add()}>{busy === 'add' ? 'Sealing & anchoring…' : 'Seal & add record'} →</button></div></section>}
+    {persona !== 'Lab' && <section className="panel records-panel"><div className="panel-heading"><div><div className="section-kicker">{persona === 'Patient' ? '02 · MY HEALTH RECORDS' : '03 · SHARED WITH ME'}</div><h2>{persona === 'Patient' ? 'Your records' : 'Record access'}</h2></div><span className="count-pill">{records.length} {records.length === 1 ? 'record' : 'records'}</span></div>{records.length === 0 ? <div className="empty">◇<strong>No records yet</strong><p>Switch to Diag Lab to seal a sample result for Lan.</p></div> : <div className="record-list">{records.map(event => { const status = persona === 'Patient' ? 'owner' : access(events, event.recordId, addressOf(persona)); return <div className="record-card" key={event.recordId}><span className="record-icon">✚</span><div className="record-body"><strong>Blood test result</strong><small>Lan Nguyen · {date(event.at)}</small><code>{short(event.recordId)}</code>{persona === 'Patient' && <div className="grant-list">{(['DoctorA', 'DoctorB'] as const).filter(d => access(events, event.recordId, addressOf(d)) === 'granted').map(d => <span className="grant-chip" key={d}>Shared: {nameOf(d)} <button disabled={!!busy} onClick={() => void revoke(event, d)}>Revoke ×</button></span>)}</div>}</div><div className="record-actions"><span className={`access-label ${status}`}>{status === 'owner' ? 'YOUR RECORD' : status === 'granted' ? 'SHARED WITH YOU' : status === 'revoked' ? 'REVOKED' : 'NO ACCESS'}</span><button className="button small" disabled={!!busy || status === 'revoked'} onClick={() => void openRecord(event)}>{status === 'revoked' ? 'Access denied' : busy === 'open' ? 'Opening…' : 'Open →'}</button></div></div>; })}</div>}{persona === 'Patient' && records.length > 0 && <div className="share-box"><div><strong>Share with a doctor</strong><small>Lan opens the result locally and seals a new envelope for the chosen doctor.</small></div><div className="share-controls"><select aria-label="Choose record" value={shareRecordId || records[0].recordId} onChange={e => setShareRecordId(e.target.value)}>{records.map(e => <option key={e.recordId} value={e.recordId}>{short(e.recordId)}</option>)}</select><select aria-label="Choose doctor" value={doctor} onChange={e => setDoctor(e.target.value as 'DoctorA' | 'DoctorB')}><option value="DoctorA">Dr. Minh</option><option value="DoctorB">Dr. Khoa</option></select><button className="button primary" disabled={!!busy} onClick={() => void share()}>{busy === 'share' ? 'Sharing…' : 'Share record →'}</button></div></div>}</section>}
+    {opened && <section className={`panel opened-panel ${opened.denied ? 'denied' : ''}`}><div className="panel-heading"><div><div className="section-kicker">{opened.denied ? 'ACCESS CONTROL' : 'DECRYPTED IN YOUR BROWSER'}</div><h2>{opened.denied ?? 'Lab result'}</h2></div><button className="icon-button" onClick={() => setOpened(null)}>×</button></div>{opened.raw ? <Content raw={opened.raw} /> : <div className="cipher-preview"><small>CIPHERTEXT PREVIEW · NO PLAINTEXT AVAILABLE</small><code>{opened.preview}</code></div>}</section>}
+    <section className="explainer"><span>✧</span><div><h3>What lives where?</h3><p><strong>On QoreChain:</strong> public encryption keys, hashes, and grant or revoke proofs. <strong>In your browser:</strong> secret keys, plaintext, encryption, and decryption. The local server keeps ciphertext envelopes only.</p><small>Revocation blocks future reads here; it cannot erase copies already opened.</small></div></section></div>
+    <aside className="panel timeline-panel"><div className="panel-heading"><div><div className="section-kicker">LIVE AUDIT TRAIL</div><h2>Timeline</h2></div><button className="icon-button" title="Refresh timeline" onClick={() => void refresh().catch(e => setMessage({ text: e.message, error: true }))}>↻</button></div><p className="muted">Each change is anchored by a hybrid-signed transaction.</p>{events.length === 0 ? <div className="timeline-empty">No anchored events yet. Add a lab result to start the trail.</div> : <div className="timeline-list">{events.slice().reverse().map((event, i) => <div className="timeline-event" key={`${event.txHash}-${i}`}><span className={`timeline-node ${event.op}`}>{event.op === 'add' ? '+' : event.op === 'grant' ? '↗' : '×'}</span><div><div className="timeline-event-top"><strong>{event.op === 'add' ? 'Record added' : event.op === 'grant' ? 'Access granted' : 'Access revoked'}</strong><time>{date(event.at)}</time></div><p>{nameOf(event.persona)} → {event.to === addressOf('DoctorA') ? 'Dr. Minh' : event.to === addressOf('DoctorB') ? 'Dr. Khoa' : 'Lan'}</p><a href={event.explorerUrl ?? `https://explore.qore.network/tx/${event.txHash}`} target="_blank" rel="noreferrer">{short(event.txHash)} ↗</a></div></div>)}</div>}</aside></div>
+    {message && <div className={`toast ${message.error ? 'error' : ''}`} role="status"><span>{message.error ? '!' : '✓'}</span><div>{message.text}{message.receipt?.txHash && <a href={message.receipt.explorerUrl ?? `https://explore.qore.network/tx/${message.receipt.txHash}`} target="_blank" rel="noreferrer">View transaction ↗</a>}</div><button onClick={() => setMessage(null)}>×</button></div>}
+  </main><footer><span>✳ SoKham</span><span>Encrypted care, verifiable trust.</span><span>QoreChain Diana testnet</span></footer></div>;
 }

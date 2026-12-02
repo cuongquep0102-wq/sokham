@@ -1,1 +1,1 @@
-{ "name": "sokham", "private": true, "type": "module" }
+{"name":"sokham","private":true,"type":"module","scripts":{"dev":"concurrently -k -n server,app -c cyan,green \"npm --prefix server run dev\" \"npm --prefix app run dev\"","build":"npm --prefix app run build"},"devDependencies":{"concurrently":"^10.1.0"}}

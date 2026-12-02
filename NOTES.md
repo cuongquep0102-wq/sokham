@@ -1,5 +1,10 @@
 # Phase 1 — QoreChain API recon (2026-12-02)
 
+## Phase 5 documentation check (2026-12-02)
+
+- Re-read the installed `app/node_modules/@qorechain/qoreseal/README.md`, `server/node_modules/@qorechain/sdk/README.md`, and `server/node_modules/@qorechain/qoresign/README.md` while writing judge docs. QoreSeal's README distinguishes default ML-KEM-1024 + X25519 hybrid envelopes from ML-KEM-only envelopes. The implemented browser uses `mode: 'hybrid'` with `verifyRecipientCard`; the standalone CLI e2e uses `mode: 'mlkem'` and checks the registry key directly. This distinction is explicit in the README and threat model.
+- The SDK README documents `msg.pqc.registerKemKey` and `EthNativeSigner.signAndBroadcast`; the current server uses the SDK's structured message composer and QoreSign's `signProofOfPossession`, as recorded below. A source import audit found live direct uses of QoreSeal, QoreSign, and SDK. `@qorechain/pqc` and `@qorechain/wallet-adapter` remain declared app dependencies but are not directly imported by the current app, server, scripts, or UI test, so they are excluded from the submission's kit ticks.
+
 ## Phase 3 live API correction (2026-12-02)
 
 - `EthNativeSigner.signAndBroadcast` in installed `@qorechain/sdk@0.14.0` calls its registry's `encodeAsAny` on each message. Passing the pre-encoded `{ typeUrl, value: Uint8Array }` from `@qorechain/qoresign@0.2.0` `buildRegisterPqKeyMessage` to this method resulted in a live rejected bootstrap transaction (`sdk` code 1, `empty address string is not allowed`): the registry expects an SDK `EncodeObject` with a structured value and re-encodes the bytes as empty fields. Use `msg.pqc.registerPqcKeyV2({ sender, publicKey, algorithmId: 1, ecdsaPubkey, keyType: 'hybrid', proofOfPossession })` for this SDK signer; generate `proofOfPossession` with QoreSign's `signProofOfPossession`. Source: installed SDK `dist/index.js` `EthNativeSigner.encode`/`encodeMessages`, `MsgRegisterPQCKeyV2` codec and composer, plus QoreSign `dist/index.js` registration builder. Live bootstrap and subsequent hybrid transactions then succeeded.

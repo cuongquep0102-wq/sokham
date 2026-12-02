@@ -24,4 +24,4 @@ export function personaAccount(persona: Persona): Promise<UnifiedAccount> {
 export function isPersona(value: unknown): value is Persona {
   return typeof value === 'string' && Object.hasOwn(personas, value);
 }
-export const explorerTx = (hash: string) => `https://explore.qore.network/tx/${hash}`;
+export const explorerTx = (hash: string) => `https://explore.qore.network/tx/${hash}?network=testnet`;

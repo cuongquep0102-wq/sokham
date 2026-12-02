@@ -77,13 +77,24 @@ async function step(name, work) {
   }
 }
 async function register(id, name) {
+  if (state.done[name]) {
+    await choose(id);
+    await page.waitForTimeout(3000); // avoid stale card badge from the previous persona
+    if (!await page.locator('.card-ready').isVisible()) {
+      await page.getByRole('button', { name: 'Register my encryption key' }).click();
+      await page.locator('.card-ready').waitFor({ timeout: 180_000 });
+    }
+    report.push(`${name}: PASS (recipient card checked)`);
+    return;
+  }
   await step(name, async () => {
     await choose(id);
     const status = page.locator('.key-row strong');
     await page.waitForTimeout(3000); // let the registry check for THIS persona settle (avoid stale status)
-    if ((await status.textContent())?.includes('Encryption key registered')) return;
+    if ((await status.textContent())?.includes('Encryption key registered') && await page.locator('.card-ready').isVisible()) return;
     await page.getByRole('button', { name: 'Register my encryption key' }).click();
     await waitUntil(async () => (await status.textContent())?.includes('Encryption key registered'), `${id} key registration`, 180_000);
+    await page.locator('.card-ready').waitFor();
     const tx = receipts.at(-1);
     if (tx?.endpoint === '/api/register-kem') state.tx[name] = tx.txHash;
   });
@@ -103,6 +114,15 @@ try {
   await register('DoctorA', '02-minh-key');
   await register('DoctorB', '03-khoa-key');
 
+  await step('03-key-substitution-refused', async () => {
+    await choose('Lab');
+    await page.getByLabel('Simulate key substitution attack').check();
+    await page.getByRole('button', { name: /Seal & add record/ }).click();
+    await page.locator('.toast.error').getByText(/Recipient verification refused/).waitFor();
+    assert.equal(await page.locator('.verified-badge').count(), 0);
+    await page.getByLabel('Simulate key substitution attack').uncheck();
+  });
+
   await step('04-lab-seal-add', async () => {
     await choose('Lab');
     const before = new Set((await timeline()).filter(e => e.op === 'add').map(e => e.recordId));
@@ -111,6 +131,7 @@ try {
     state.recordId = event.recordId;
     state.tx['04-lab-seal-add'] = event.txHash;
     await page.locator('.timeline-event').getByText('Record added').first().waitFor();
+    await page.locator('.verified-badge').getByText('Recipient verified: ML-DSA-87 card ✓ · registry key ✓').waitFor();
   });
 
   await step('05-lan-open', async () => {
@@ -170,7 +191,19 @@ try {
       const event = events.find(e => e.op === op);
       const row = page.locator('.timeline-event', { hasText: label }).filter({ has: page.locator(`a[href$="${event.txHash}"]`) });
       assert.equal(await row.count(), 1, `${label} must have the matching explorer link`);
+      await row.getByRole('button', { name: 'Verify on-chain' }).click();
+      await row.locator('.verify-checklist').getByText(/Block \d+/).waitFor();
+      assert.equal(await row.locator('.verify-checklist .passed').count(), 4, `${label} on-chain checklist`);
     }
+  });
+  await step('12-attacker-view', async () => {
+    await page.getByRole('button', { name: 'Attacker view' }).click();
+    await page.getByText('What a hacker who dumps the server and the chain gets').waitFor();
+    await page.getByText("Harvest now, decrypt later? With ML-KEM-1024 there's nothing to decrypt.").waitFor();
+    const row = page.locator('.attacker-row').first();
+    await row.getByText('On-chain memo:').waitFor();
+    await row.getByRole('button', { name: 'Try to decrypt' }).click();
+    await row.getByText('Decryption failed — fresh random key is not a recipient.').waitFor();
   });
   console.log('\nUI E2E: PASS');
 } catch (error) {

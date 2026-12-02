@@ -1,16 +1,24 @@
 import express from 'express';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { envelopeFromText, parseEnvelope } from '@qorechain/qoreseal';
+import { envelopeFromText, parseEnvelope, signRecipientCard, validateX25519PublicKey, verifyRecipientCard } from '@qorechain/qoreseal';
 import { fetchKemKey } from '@qorechain/sdk';
+import { fetchPqKeyStatus } from '@qorechain/qoresign/network';
 import { anchor, registerKem, sha256 } from './chain.js';
-import { isPersona, personaAccount, rest, root, type Persona } from './config.js';
+import { chainId, isPersona, personaAccount, rest, root, type Persona } from './config.js';
 
 const app = express();
 const data = resolve(root, 'server/data');
 const timelinePath = resolve(data, 'timeline.json');
 const idPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 const hashPattern = /^[a-fA-F0-9]{64}$/;
+const addressPattern = /^qor1[023456789acdefghjklmnpqrstuvwxyz]{38}$/;
+function publicBytes(value: unknown, length: number): Uint8Array {
+  if (typeof value !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) throw new Error('Invalid base64 public key');
+  const bytes = Uint8Array.from(Buffer.from(value, 'base64'));
+  if (bytes.length !== length) throw new Error(`Expected ${length}-byte public key`);
+  return bytes;
+}
 app.use(express.json({ limit: '2mb' }));
 app.use((req, res, next) => {
   const origin = req.headers.origin;
@@ -40,6 +48,54 @@ app.post('/api/register-kem', async (req, res, next) => {
     res.json(receipt);
   } catch (error) { next(error); }
 });
+app.post('/api/recipient-card', async (req, res, next) => {
+  try {
+    const { persona, x25519PublicKey, mlkemPublicKey } = req.body;
+    if (!isPersona(persona)) return res.status(400).json({ error: 'Invalid persona' });
+    const x = publicBytes(x25519PublicKey, 32);
+    const kem = publicBytes(mlkemPublicKey, 1568);
+    validateX25519PublicKey(x);
+    const account = await personaAccount(persona);
+    const [registeredKem, pq] = await Promise.all([
+      fetchKemKey({ rest, address: account.cosmos }),
+      fetchPqKeyStatus({ rest, address: account.cosmos }),
+    ]);
+    if (!registeredKem.found || !registeredKem.key || !Buffer.from(registeredKem.key.publicKey).equals(Buffer.from(kem)))
+      return res.status(409).json({ error: 'ML-KEM key differs from the on-chain registry' });
+    if (!pq.registered || !pq.publicKey || !Buffer.from(pq.publicKey).equals(Buffer.from(account.pqc.publicKey)))
+      return res.status(409).json({ error: 'ML-DSA key differs from the on-chain account' });
+    // QoreSeal signs only these public fields; the browser's seal seed never crosses this API.
+    const card = signRecipientCard({ chainId, address: account.cosmos,
+      keys: { mlkemPublicKey: kem, x25519PublicKey: x },
+      classicalKey: { type: 'eth_secp256k1', privateKey: Uint8Array.from(Buffer.from(account.privateKey.slice(2), 'hex')),
+        publicKey: Uint8Array.from(Buffer.from(account.publicKey.slice(2), 'hex')) }, pqKey: account.pqc });
+    verifyRecipientCard({ card, chainId, address: account.cosmos, pqPublicKey: pq.publicKey, mlkemPublicKey: registeredKem.key.publicKey });
+    await mkdir(data, { recursive: true });
+    await writeFile(resolve(data, `card-${account.cosmos}.json`), JSON.stringify(card));
+    res.json(card);
+  } catch (error) { next(error); }
+});
+app.get('/api/cards/:address', async (req, res, next) => {
+  try {
+    if (!addressPattern.test(req.params.address)) return res.status(400).json({ error: 'Invalid address' });
+    res.type('json').send(await readFile(resolve(data, `card-${req.params.address}.json`), 'utf8'));
+  } catch (error: any) { if (error.code === 'ENOENT') return res.sendStatus(404); next(error); }
+});
+app.get('/api/pqc-key/:address', async (req, res, next) => {
+  try {
+    if (!addressPattern.test(req.params.address)) return res.status(400).json({ error: 'Invalid address' });
+    const pq = await fetchPqKeyStatus({ rest, address: req.params.address });
+    res.json({ registered: pq.registered, publicKey: pq.publicKey ? Buffer.from(pq.publicKey).toString('base64') : undefined });
+  } catch (error) { next(error); }
+});
+app.get('/api/tx/:hash', async (req, res, next) => {
+  try {
+    if (!hashPattern.test(req.params.hash)) return res.status(400).json({ error: 'Invalid transaction hash' });
+    const response = await fetch(`${rest}/cosmos/tx/v1beta1/txs/${req.params.hash}`);
+    const body = await response.json();
+    res.status(response.status).json(body);
+  } catch (error) { next(error); }
+});
 app.post('/api/anchor', async (req, res, next) => {
   try {
     const { persona, op, recordId, to, hash } = req.body;
@@ -63,6 +119,14 @@ app.post('/api/blobs/:id', async (req, res, next) => {
     await mkdir(data, { recursive: true });
     await writeFile(resolve(data, `${req.params.id}.json`), JSON.stringify({ envelope }));
     res.json({ id: req.params.id, hash: sha256(bytes) });
+  } catch (error) { next(error); }
+});
+app.get('/api/blobs', async (_req, res, next) => {
+  try {
+    const names = await readdir(data).catch((error: any) => { if (error.code === 'ENOENT') return []; throw error; });
+    const blobs = await Promise.all(names.filter(name => name.endsWith('.json') && idPattern.test(name.slice(0, -5)) && name !== 'timeline.json' && !name.startsWith('card-'))
+      .map(async name => ({ id: name.slice(0, -5), ...JSON.parse(await readFile(resolve(data, name), 'utf8')) })));
+    res.json(blobs);
   } catch (error) { next(error); }
 });
 app.get('/api/blobs/:id', async (req, res, next) => {

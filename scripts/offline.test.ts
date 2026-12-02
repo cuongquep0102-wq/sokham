@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import { generateSealKeys, seal, open } from '../server/src/client-crypto.js';
+import { chainId } from '../server/src/config.js';
+const text = new TextEncoder();
+const patient = generateSealKeys();
+const doctorA = generateSealKeys();
+const doctorB = generateSealKeys();
+const sample = text.encode(JSON.stringify({ test: 'blood', hemoglobin: 13.4 }));
+const envelope = seal({ chainId, purpose: 'sokham-record', mode: 'mlkem', recipients: [{ mlkemPublicKey: patient.mlkemPublicKey }], plaintext: sample });
+assert.deepEqual(open({ chainId, purpose: 'sokham-record', envelope, keys: patient }), sample);
+const shared = seal({ chainId, purpose: 'sokham-record', mode: 'mlkem', recipients: [{ mlkemPublicKey: doctorA.mlkemPublicKey }], plaintext: open({ chainId, purpose: 'sokham-record', envelope, keys: patient }) });
+assert.deepEqual(open({ chainId, purpose: 'sokham-record', envelope: shared, keys: doctorA }), sample);
+assert.throws(() => open({ chainId, purpose: 'sokham-record', envelope: shared, keys: doctorB }));
+console.log('Offline ML-KEM seal/open/re-share: pass; Doctor B denied');

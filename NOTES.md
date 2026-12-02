@@ -11,8 +11,19 @@ Generated with `generateMnemonic(256)` from `@qorechain/sdk`; the fresh 24-word 
 | Lab | 0 | `qor1uekhgvh5v6xypcmglm5pyzdcp30gz8erwscmd5` | `0xE66d7432f4668C40E368FEE81209b80C5E811F23` |
 | Doctor A | 1 | `qor10reupcclglrjkmj73gn7gzdtqutfle8nypw6c0` | `0x78F3c0e31f47C72B6e5E8A27e409AB07169fe4F3` |
 | Doctor B | 2 | `qor10eapu9e8ax4ptf065mewdyq252yw3yyrte5e4r` | `0x7e7A1e1727E9AA15a5FAa6F2e6900Aa288e89083` |
+| Patient | 3 | `qor1kmke0507336crd2rle49v2zu07daxtl8tnplnv` | `0xb6ED97D1Fe8c7581b543Fe6a56285C7F9bd32fe7` |
 
-Fund the `qor1` form of any persona that must send native transactions. The same account's `0x` form is used for EVM transactions. No private key or mnemonic should enter the browser bundle.
+Fund the `qor1` form of any persona that must send native transactions. The same account's `0x` form is used for EVM transactions. No private key or mnemonic should enter the browser bundle. Architecture v2 uses the index-3 Patient account, not the human QoreX account mentioned in Phase 1.
+
+## Phase 2 implementation notes
+
+- `EthNativeSigner` accepts `signMode: 'classical'` for the one-time `MsgRegisterPQCKeyV2` bootstrap and defaults to `hybrid` afterward. The signer takes `{chainId, accountNumber, sequence, messages, fee, memo}` and a transport with `broadcastTx(Uint8Array)`; `signAndBroadcast` resolves the live sign-bytes version from REST. Source: installed SDK `dist/index.d.ts` around `EthNativeSigner`, plus README eth-native section.
+- `buildRegisterPqKeyMessage` from `@qorechain/qoresign` creates the bootstrap `Any`, using the unified account's ML-DSA key and 33-byte compressed classical public key. `fetchPqcStatus({rest,address})` returns `registered`, and `isRegisteredPqcKey` compares its reported key with the derived key. The SDK caches status, so `clearPqcStatusCache()` is called after bootstrap. Sources: installed QoreSign `dist/index.d.ts` and SDK `dist/index.d.ts`.
+- `msg.pqc.registerKemKey({sender, publicKey})` creates the KEM message; `validateKemPublicKey` checks ML-KEM-1024 keys. `fetchKemKey({rest,address})` reads `GET /qorechain/pqc/v1/kem/{address}`. `msg.bank.send` creates the 1-uqor memo anchor and funding transfers. Source: installed SDK declarations and KEM section.
+- Native txs use a conservative 8,000,000 gas cap at 0.15 uqor/gas = 1.2 QOR maximum fee per tx. `fund.ts` sends 6 QOR to each recipient, enough for Patient bootstrap, KEM, grant and revoke at that cap. Lab needs at least 24 QOR for those transfers plus its bootstrap, three sends and add anchor. This is a cap-based estimate; live simulation and fee use remain to be verified when funded.
+- `explore.qore.network/tx/{native hash}` is the documented explorer route. The standalone explorer defaults to mainnet, so select Testnet for Diana hashes. Source: https://docs.qorechain.io/dashboard/explorer/ .
+- The dashboard faucet redirects unauthenticated users to sign-in. Its docs say sign-in is required and a claim pays 100 testnet QOR. The SDK's `requestFaucet` has no preset URL; it only posts to a caller-supplied URL. No unauthenticated plain HTTP faucet was identified. Source: https://docs.qorechain.io/dashboard/faucet/ and installed SDK `src/faucet.ts` in `dist/index.js`.
+- Live status on 2026-12-02: all four accounts had 0 uqor, no ML-DSA key, no KEM key. Offline QoreSeal ML-KEM seal/open/re-share passes; testnet transactions await Lab funding.
 
 ## `@qorechain/qoreseal` — browser ML-KEM-1024 envelopes
 

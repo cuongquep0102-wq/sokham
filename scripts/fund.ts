@@ -3,7 +3,7 @@ import { personaAccount, explorerTx } from '../server/src/config.js';
 const lab = await personaAccount('Lab');
 const recipientNames = ['DoctorA', 'DoctorB', 'Patient'] as const;
 // Top up each persona to a target balance (1.2 QOR max fee per tx).
-const targets: Record<string, bigint> = { DoctorA: 5_000_000n, DoctorB: 5_000_000n, Patient: 10_000_000n };
+const targets: Record<string, bigint> = { DoctorA: 3_000_000n, DoctorB: 3_000_000n, Patient: 8_000_000n };
 const recipients = await Promise.all(recipientNames.map(async persona => ({
   persona,
   account: await personaAccount(persona),

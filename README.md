@@ -1,5 +1,7 @@
 # SoKham — post-quantum medical records on QoreChain
 
+> **Live demo (read-only, real testnet data):** https://sokham.vercel.app · **Video:** see project page · Run locally to send real transactions (Quickstart below).
+
 ![SoKham lab workspace after sealing a record, with a verified recipient badge and audit timeline](tests/shots/04-lab-seal-add.png)
 
 Medical records stay sensitive for decades, which makes them attractive to a **harvest-now-decrypt-later** adversary. SoKham is a four-persona QoreChain Diana testnet demo: Diag Lab seals a result in the browser to patient Lan's registered ML-KEM-1024 key; Lan opens it locally and seals a separate copy for Dr. Minh; Dr. Khoa cannot decrypt it. Browser sealing uses QoreSeal's ML-KEM-1024 + X25519 hybrid mode, and an ML-DSA-87-signed recipient card is checked against both on-chain public keys before every seal. Native add, grant, and revoke transactions carry hybrid secp256k1 + ML-DSA-87 signatures and leave a verifiable audit trail.

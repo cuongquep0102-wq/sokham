@@ -1,0 +1,8 @@
+.env
+node_modules/
+.next/
+dist/
+out/
+cache/
+data/
+.codex-logs/

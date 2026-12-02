@@ -4,9 +4,18 @@
   "buildCommand": "VITE_PUBLIC_DEMO=1 npm --prefix app run build",
   "outputDirectory": "app/dist",
   "functions": {
-    "api/[...path].ts": { "includeFiles": "demo/snapshot/**" }
+    "api/index.ts": {
+      "includeFiles": "demo/snapshot/**"
+    }
   },
   "rewrites": [
-    { "source": "/((?!api/).*)", "destination": "/index.html" }
+    {
+      "source": "/api/(.*)",
+      "destination": "/api"
+    },
+    {
+      "source": "/((?!api).*)",
+      "destination": "/index.html"
+    }
   ]
 }

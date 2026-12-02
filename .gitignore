@@ -8,3 +8,4 @@ data/
 .codex-logs/
 tests/.chrome-profile/
 tests/.ui-e2e-state.json
+.vercel
